@@ -16,6 +16,25 @@ pub struct BundleVersion {
 }
 
 
+/// Windows has no stable app identifier, so one is built as `name|vendor`.
+/// The app's own version is dropped from the name ("7-Zip 24.08 (x64)"), as the id must survive updates.
+#[cfg(any(target_os = "windows", test))]
+fn windows_id(name: &str, version: &str, vendor: Option<&str>) -> String {
+    let words: Vec<&str> = name
+        .split_whitespace()
+        .filter(|word| {
+            let word = word.trim_matches(['(', ')']);
+            word != version && word.strip_prefix('v') != Some(version)
+        })
+        .collect();
+    let name = if words.is_empty() { name.trim().to_string() } else { words.join(" ") };
+
+    match vendor.map(str::trim).filter(|vendor| !vendor.is_empty()) {
+        Some(vendor) => format!("{name}|{vendor}"),
+        None => name,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use std::collections::HashMap;
@@ -100,41 +119,77 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use crate::bundles::BundleVersion;
-    use winreg::RegKey;
+    use crate::bundles::{windows_id, BundleVersion};
+    use std::collections::{HashMap, HashSet};
     use winreg::enums::*;
-    use std::collections::HashMap;
+    use winreg::RegKey;
+
+    const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
     pub fn list() -> Vec<Result<BundleVersion, Box<dyn std::error::Error>>> {
+        let locations = [
+            (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_64KEY), // 64-bit apps, all users
+            (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_32KEY), // 32-bit apps, all users
+            (HKEY_CURRENT_USER, KEY_READ),                    // apps installed for this user only
+        ];
 
-        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-        let uninstall = hklm.open_subkey(
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
-        ).unwrap();
+        // The same app can be registered in more than one location.
+        let mut seen = HashSet::new();
 
-        let meh =  uninstall.enum_keys().flatten().map ( |key_name| {
-            let subkey = uninstall.open_subkey(&key_name)?;
+        locations
+            .into_iter()
+            // A location that doesn't exist has no apps.
+            .filter_map(|(root, access)| RegKey::predef(root).open_subkey_with_flags(UNINSTALL, access).ok())
+            .flat_map(|uninstall| {
+                uninstall
+                    .enum_keys()
+                    .flatten()
+                    .map(|key_name| parse(&uninstall, &key_name))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|result| match result {
+                Ok(bundle) => seen.insert((bundle.id.clone(), bundle.version.clone())),
+                Err(_) => true,
+            })
+            .collect()
+    }
 
-            let display_name = subkey.get_value("DisplayName")?;
-            let display_version = subkey.get_value("DisplayVersion")?;
-            let publisher : String =  subkey.get_value("Publisher")?;
+    fn parse(uninstall: &RegKey, key_name: &str) -> Result<BundleVersion, Box<dyn std::error::Error>> {
+        let subkey = uninstall.open_subkey(key_name)?;
 
-            return Ok(BundleVersion {
-                id : format!("{publisher} :: {display_name}"),
-                name : display_name,
-                version : display_version,
-                source : String::from("*"),
-                meta : HashMap::new()
-            });
-        }).collect();    
-        
-         return meh;
+        let name: String = subkey.get_value("DisplayName")?;
+        let version: String = subkey.get_value("DisplayVersion")?;
+        let publisher: Option<String> = subkey.get_value("Publisher").ok();
+        let id = windows_id(&name, &version, publisher.as_deref());
+
+        let mut meta = HashMap::new();
+        if let Some(publisher) = publisher {
+            meta.insert("publisher".to_string(), publisher);
+        }
+
+        Ok(BundleVersion {
+            name,
+            id,
+            version,
+            source: String::from("*"),
+            meta,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::platform::parse;
+    use super::windows_id;
+
+    #[test]
+    fn windows_id_is_name_and_vendor_without_the_version() {
+        assert_eq!(windows_id("Mozilla Firefox (x64 en-US)", "128.0", Some("Mozilla")), "Mozilla Firefox (x64 en-US)|Mozilla");
+        assert_eq!(windows_id("7-Zip 24.08 (x64)", "24.08", Some("Igor Pavlov")), "7-Zip (x64)|Igor Pavlov");
+        assert_eq!(windows_id("Tool v1.2 ", "1.2", Some(" ")), "Tool");
+        assert_eq!(windows_id("App", "1.0", None), "App");
+        assert_eq!(windows_id("2048", "2048", Some("Games")), "2048|Games");
+    }
 
     #[test]
     fn test_parse_plist() {

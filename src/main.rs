@@ -56,17 +56,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .flatten()
         .collect::<Vec<BundleVersion>>();
 
-    print!("{}", info.os_type());
-
     let os = match info.os_type() {
         os_info::Type::Macos => String::from("macos"),
+        os_info::Type::Windows => String::from("windows"),
         _ => String::from("unknown")
     };
 
     let request = CheckRequest {
         os: os,
         os_version: info.version().to_string(),
-        bundles: meh
+        artifacts: meh
     };
 
     let resp: Vec<Recommendation> = client
@@ -127,5 +126,5 @@ pub struct CheckRequest {
     pub os: String,
     #[serde(rename = "osVersion")]
     pub os_version: String,
-    pub bundles: Vec<BundleVersion>
+    pub artifacts: Vec<BundleVersion>
 }
