@@ -1,23 +1,51 @@
-use crate::bundles::BundleVersion;
-use serde::{Deserialize, Serialize};
-use std::error::Error;
-
+mod api;
 mod bundles;
 
+use api::{CheckRequest, Recommendation, RecommendationType};
 use clap::Parser;
 use cli_colors::Colorizer;
 use itertools::Itertools;
-
+use std::error::Error;
+use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(version, about = "Appropos: Software Version Checker")]
 struct Args {
+    /// Show everything found on this computer, and why any apps couldn't be read
     #[arg(long)]
     verbose: bool,
+
+    /// Where the Appropos API is running
+    #[arg(
+        long,
+        env = "APPROPOS_API_URL",
+        default_value = "https://api.appropos.app"
+    )]
+    url: String,
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("apropos: {}", describe(e.as_ref()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// An error with its causes, as the first message alone often doesn't say what went wrong.
+fn describe(error: &dyn Error) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        message.push_str(&format!(": {error}"));
+        cause = error.source();
+    }
+    message
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
 
     let results = bundles::list();
@@ -31,14 +59,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         for result in &results {
             match result {
                 Ok(bundle) => {
-                    let x = bundle
+                    let meta = bundle
                         .meta
                         .iter()
                         .map(|(k, v)| format!("{k}={v}"))
                         .join(", ");
                     println!(
                         "{} - {} - {} - {} - {}",
-                        bundle.name, bundle.id, bundle.source, bundle.version, x
+                        bundle.name, bundle.id, bundle.source, bundle.version, meta
                     );
                 }
                 Err(e) => println!("apropos: failed to parse plist: {}", e),
@@ -47,85 +75,71 @@ async fn main() -> Result<(), Box<dyn Error>> {
         println!("\n\n");
     }
 
+    let unreadable = results.iter().filter(|result| result.is_err()).count();
+    if unreadable > 0 {
+        let apps = if unreadable == 1 { "app" } else { "apps" };
+        let hint = if args.verbose {
+            ""
+        } else {
+            " (use --verbose to see why)"
+        };
+        eprintln!("apropos: {unreadable} {apps} couldn't be read{hint}\n");
+    }
+
     let info = os_info::get();
 
-    let client = reqwest::Client::new();
-
-    let meh = results
-        .into_iter()
-        .flatten()
-        .collect::<Vec<BundleVersion>>();
-
     let os = match info.os_type() {
-        os_info::Type::Macos => String::from("macos"),
-        os_info::Type::Windows => String::from("windows"),
-        _ => String::from("unknown")
+        os_info::Type::Macos => "macos",
+        os_info::Type::Windows => "windows",
+        _ => "unknown",
     };
 
     let request = CheckRequest {
-        os: os,
+        os,
         os_version: info.version().to_string(),
-        artifacts: meh
+        artifacts: results.into_iter().flatten().collect(),
     };
 
-    let resp: Vec<Recommendation> = client
-        // .post("https://api.appropos.app/check")
-        .post("http://localhost:8080/check")
-        .json(&request)
-        .send()
-        .await?
-        .json()
-        .await?;
+    let recommendations = api::check(&args.url, &request)?;
+    let of_type = |kind| {
+        recommendations
+            .iter()
+            .filter(|r| r.kind == kind)
+            .collect_vec()
+    };
 
     let colorizer = Colorizer::new();
-
-    print_bundles(colorizer.underline(colorizer.green("Upto Date:")), resp
-        .iter()
-        .filter(|b| b.recommendation_type.is_none()).collect_vec());
-
-    print_bundles(colorizer.underline(colorizer.green("Untracked by Appropos")), resp
-        .iter()
-        .filter(|b| b.recommendation_type == Some(String::from("UNTRACKED"))).collect_vec());
-
-    print_bundles(colorizer.underline(colorizer.red("Recommended Updates:")), resp
-        .iter()
-        .filter(|b| b.recommendation_type == Some(String::from("UPDATE"))).collect_vec());
+    print_section(
+        colorizer.underline(colorizer.green("Up to Date:")),
+        of_type(None),
+    );
+    print_section(
+        colorizer.underline(colorizer.green("Untracked by Appropos:")),
+        of_type(Some(RecommendationType::Untracked)),
+    );
+    print_section(
+        colorizer.underline(colorizer.red("Recommended Updates:")),
+        of_type(Some(RecommendationType::Update)),
+    );
 
     Ok(())
 }
 
-fn print_bundles(section_title: String, bundles: Vec<&Recommendation>) {
-    println!("{} - ({})", section_title, bundles.len());
-    if bundles.is_empty() {
+fn print_section(title: String, recommendations: Vec<&Recommendation>) {
+    println!("{title} - ({})", recommendations.len());
+    if recommendations.is_empty() {
         println!("None");
-    } else {
-        for bundle in bundles {
-            print_bundle(&bundle);
-        }
+    }
+    for recommendation in recommendations {
+        print_recommendation(recommendation);
     }
     println!();
 }
 
-fn print_bundle(bundle: &Recommendation) {
-    println!("{} - {} - {} - {}", bundle.name, bundle.id, bundle.version, bundle.source);
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct Recommendation {
-    pub name: String,
-    pub id: String,
-    pub version: String,
-    #[serde(rename = "recommendedVersion")]
-    pub recommended_version: Option<String>,
-    #[serde(rename = "type")]
-    pub recommendation_type: Option<String>,
-    pub source: String
-}
-
-#[derive(Serialize)]
-pub struct CheckRequest {
-    pub os: String,
-    #[serde(rename = "osVersion")]
-    pub os_version: String,
-    pub artifacts: Vec<BundleVersion>
+fn print_recommendation(app: &Recommendation) {
+    let version = match (app.kind, &app.recommended_version) {
+        (Some(RecommendationType::Update), Some(latest)) => format!("{} → {latest}", app.version),
+        _ => app.version.clone(),
+    };
+    println!("{} - {} - {version} - {}", app.name, app.id, app.source);
 }
