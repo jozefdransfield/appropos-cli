@@ -69,8 +69,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let resp: Vec<Recommendation> = client
-        .post("https://api.appropos.app/check")
-        // .post("http://localhost:8080/check")
+        // .post("https://api.appropos.app/check")
+        .post("http://localhost:8080/check")
         .json(&request)
         .send()
         .await?
@@ -79,10 +79,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let colorizer = Colorizer::new();
 
-    print_bundles(colorizer.underline(colorizer.red("Recommended Updates:")), resp
-        .iter()
-        .filter(|b| b.recommendation_type == Some(String::from("UPDATE"))).collect_vec());
-
     print_bundles(colorizer.underline(colorizer.green("Upto Date:")), resp
         .iter()
         .filter(|b| b.recommendation_type.is_none()).collect_vec());
@@ -90,6 +86,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     print_bundles(colorizer.underline(colorizer.green("Untracked by Appropos")), resp
         .iter()
         .filter(|b| b.recommendation_type == Some(String::from("UNTRACKED"))).collect_vec());
+
+    print_bundles(colorizer.underline(colorizer.red("Recommended Updates:")), resp
+        .iter()
+        .filter(|b| b.recommendation_type == Some(String::from("UPDATE"))).collect_vec());
 
     Ok(())
 }
@@ -107,7 +107,7 @@ fn print_bundles(section_title: String, bundles: Vec<&Recommendation>) {
 }
 
 fn print_bundle(bundle: &Recommendation) {
-    println!("{} - {} - {}", bundle.name, bundle.id, bundle.version, );
+    println!("{} - {} - {} - {}", bundle.name, bundle.id, bundle.version, bundle.source);
 }
 
 #[derive(Serialize, Deserialize)]
@@ -119,6 +119,7 @@ pub struct Recommendation {
     pub recommended_version: Option<String>,
     #[serde(rename = "type")]
     pub recommendation_type: Option<String>,
+    pub source: String
 }
 
 #[derive(Serialize)]

@@ -41,6 +41,10 @@ mod platform {
     use crate::bundles::BundleVersion;
     use serde::Deserialize;
     use std::fs;
+    use std::path::{Path, PathBuf};
+
+    /// Where Homebrew keeps its casks on Apple Silicon and Intel.
+    const CASKROOMS: [&str; 2] = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"];
 
     #[derive(Deserialize)]
     struct InfoPlist {
@@ -65,12 +69,49 @@ mod platform {
 
         paths.sort();
 
+        let casks: HashMap<PathBuf, String> = CASKROOMS
+            .iter()
+            .flat_map(|caskroom| homebrew_casks(Path::new(caskroom)))
+            .collect();
+
         let mut results: Vec<Result<BundleVersion, Box<dyn std::error::Error>>> = Vec::new();
 
         for path in &paths {
-            results.push(parse(path))
+            let mut result = parse(path);
+            if let (Ok(bundle), Some(cask)) = (&mut result, casks.get(Path::new(path))) {
+                // Homebrew never installs App Store copies, so its link must be left over from an earlier install.
+                if bundle.source != "appStore" {
+                    bundle.source = "homebrew".to_string();
+                    bundle.meta.insert("homebrew_cask".to_string(), cask.clone());
+                }
+            }
+            results.push(result)
         }
         results
+    }
+
+    /// Maps each app installed by Homebrew to its cask, using the links Homebrew leaves behind:
+    /// `Caskroom/<cask>/<version>/<name>.app -> /Applications/<name>.app`
+    pub(super) fn homebrew_casks(caskroom: &Path) -> HashMap<PathBuf, String> {
+        let mut casks = HashMap::new();
+        for cask in read_dir(caskroom) {
+            for version in read_dir(&cask) {
+                for item in read_dir(&version) {
+                    if item.extension().is_some_and(|extension| extension == "app")
+                        && let Ok(app) = fs::read_link(&item)
+                        && let Some(name) = cask.file_name()
+                    {
+                        casks.insert(app, name.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+        casks
+    }
+
+    /// The paths in a folder, or nothing if it can't be read.
+    fn read_dir(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
     }
 
     fn scan_dir(dir: &str, paths: &mut Vec<String>, read_nested: bool) {
@@ -189,6 +230,29 @@ mod tests {
         assert_eq!(windows_id("Tool v1.2 ", "1.2", Some(" ")), "Tool");
         assert_eq!(windows_id("App", "1.0", None), "App");
         assert_eq!(windows_id("2048", "2048", Some("Games")), "2048|Games");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn homebrew_casks_are_found_by_their_link_to_the_app() {
+        use super::platform::homebrew_casks;
+        use std::{collections::HashMap, fs, os::unix::fs::symlink, path::PathBuf};
+
+        let caskroom = std::env::temp_dir().join(format!("apropos-caskroom-{}", std::process::id()));
+        let blender = caskroom.join("blender/5.3.1");
+        let ngrok = caskroom.join("ngrok/3.0"); // a command line tool, so it has no app
+        fs::create_dir_all(&blender).unwrap();
+        fs::create_dir_all(&ngrok).unwrap();
+        fs::create_dir_all(caskroom.join("blender/.metadata")).unwrap();
+        symlink("/Applications/Blender.app", blender.join("Blender.app")).unwrap();
+        fs::write(ngrok.join("ngrok"), "").unwrap();
+
+        let casks = homebrew_casks(&caskroom);
+        let missing = homebrew_casks(&caskroom.join("missing"));
+        fs::remove_dir_all(&caskroom).unwrap();
+
+        assert_eq!(casks, HashMap::from([(PathBuf::from("/Applications/Blender.app"), "blender".to_string())]));
+        assert!(missing.is_empty());
     }
 
     #[test]
