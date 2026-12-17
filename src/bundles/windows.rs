@@ -27,6 +27,7 @@ pub fn list() -> Vec<BundleResult> {
             uninstall
                 .enum_keys()
                 .flatten()
+                .filter(|key_name| !is_hidden(&uninstall, key_name))
                 .map(|key_name| parse(&uninstall, &key_name))
                 .collect::<Vec<_>>()
         })
@@ -35,6 +36,15 @@ pub fn list() -> Vec<BundleResult> {
             Err(_) => true,
         })
         .collect()
+}
+
+/// Whether Windows leaves this out of its own list of installed apps, as it's only a part of one.
+/// The .NET SDK, for example, registers its templates separately.
+fn is_hidden(uninstall: &RegKey, key_name: &str) -> bool {
+    uninstall
+        .open_subkey(key_name)
+        .and_then(|subkey| subkey.get_value::<u32, _>("SystemComponent"))
+        .is_ok_and(|value| value == 1)
 }
 
 fn parse(uninstall: &RegKey, key_name: &str) -> BundleResult {
