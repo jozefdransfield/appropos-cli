@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn homebrew_casks_are_found_by_their_link_to_the_app() {
         let caskroom =
-            std::env::temp_dir().join(format!("apropos-caskroom-{}", std::process::id()));
+            std::env::temp_dir().join(format!("appropos-caskroom-{}", std::process::id()));
         let blender = caskroom.join("blender/5.3.1");
         let ngrok = caskroom.join("ngrok/3.0"); // a command line tool, so it has no app
         fs::create_dir_all(&blender).unwrap();
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn apps_are_found_at_any_depth_but_not_inside_other_apps() {
-        let folder = std::env::temp_dir().join(format!("apropos-scan-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("appropos-scan-{}", std::process::id()));
         let top = folder.join("Top.app");
         let deep = folder.join("Utilities/Vendor/Tools/Deep.app");
         fs::create_dir_all(top.join("Contents/Helpers/Helper.app")).unwrap();
@@ -189,7 +189,7 @@ mod tests {
 
     /// Creates an app in a temporary folder, returning what `parse` makes of it.
     fn parse_app(name: &str, plist_keys: &str, app_store: bool) -> Result<Artifact, String> {
-        let app = std::env::temp_dir().join(format!("apropos-{}-{name}.app", std::process::id()));
+        let app = std::env::temp_dir().join(format!("appropos-{}-{name}.app", std::process::id()));
         fs::create_dir_all(app.join("Contents/_MASReceipt")).unwrap();
         fs::write(
             app.join("Contents/Info.plist"),

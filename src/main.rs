@@ -29,7 +29,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("apropos: {}", describe(e.as_ref()));
+            eprintln!("appropos: {}", describe(e.as_ref()));
             ExitCode::FAILURE
         }
     }
@@ -52,7 +52,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let results = artifacts::list();
 
     if results.is_empty() {
-        eprintln!("apropos: nothing appropriate.");
+        eprintln!("appropos: nothing appropriate.");
         std::process::exit(1);
     }
 
@@ -70,7 +70,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                         artifact.name, artifact.id, artifact.source, artifact.version, meta
                     );
                 }
-                Err(e) => println!("apropos: failed to parse plist: {}", e),
+                Err(e) => println!("appropos: failed to parse plist: {}", e),
             }
         }
         println!("\n\n");
@@ -78,7 +78,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         let unreadable = results.iter().filter(|result| result.is_err()).count();
         if unreadable > 0 {
             let apps = if unreadable == 1 { "app" } else { "apps" };
-            eprintln!("apropos: {unreadable} {apps} couldn't be read\n");
+            eprintln!("appropos: {unreadable} {apps} couldn't be read\n");
         }
     }
 

@@ -45,8 +45,8 @@ jobs:
 
       - name: Rename binaries
         run: |
-          cp target/x86_64-apple-darwin/release/apropos-cli apropos-cli-macos-x86_64
-          cp target/aarch64-apple-darwin/release/apropos-cli apropos-cli-macos-aarch64
+          cp target/x86_64-apple-darwin/release/appropos appropos-macos-x86_64
+          cp target/aarch64-apple-darwin/release/appropos appropos-macos-aarch64
 
       # Runs only for release tags, and only once the signing secrets exist.
       - name: Sign and notarize
@@ -76,14 +76,14 @@ jobs:
             exit 1
           fi
 
-          for binary in apropos-cli-macos-x86_64 apropos-cli-macos-aarch64; do
-            codesign --sign "$identity" --identifier mojo.apropos-cli --options runtime --timestamp --force "$binary"
+          for binary in appropos-macos-x86_64 appropos-macos-aarch64; do
+            codesign --sign "$identity" --identifier mojo.appropos --options runtime --timestamp --force "$binary"
             codesign --verify --strict --verbose=2 "$binary"
           done
 
           # Apple can't attach its approval to a bare binary, so macOS checks with Apple online instead.
           echo "$APPLE_API_KEY" > "$RUNNER_TEMP/AuthKey.p8"
-          zip -j "$RUNNER_TEMP/notarize.zip" apropos-cli-macos-x86_64 apropos-cli-macos-aarch64
+          zip -j "$RUNNER_TEMP/notarize.zip" appropos-macos-x86_64 appropos-macos-aarch64
           auth=(--key "$RUNNER_TEMP/AuthKey.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
           result=$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" "${auth[@]}" --wait --timeout 30m --output-format json)
           echo "$result"
@@ -102,14 +102,14 @@ jobs:
       - name: Upload x86_64 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: apropos-cli-macos-x86_64
-          path: apropos-cli-macos-x86_64
+          name: appropos-macos-x86_64
+          path: appropos-macos-x86_64
 
       - name: Upload aarch64 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: apropos-cli-macos-aarch64
-          path: apropos-cli-macos-aarch64
+          name: appropos-macos-aarch64
+          path: appropos-macos-aarch64
 
   test:
     strategy:
@@ -147,7 +147,7 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: apropos-cli-windows-x86_64.exe
+            artifact: appropos-windows-x86_64.exe
 
     runs-on: ${{ matrix.os }}
 
@@ -172,7 +172,7 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Rename binary
-        run: cp target/${{ matrix.target }}/release/apropos-cli.exe ${{ matrix.artifact }}
+        run: cp target/${{ matrix.target }}/release/appropos.exe ${{ matrix.artifact }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

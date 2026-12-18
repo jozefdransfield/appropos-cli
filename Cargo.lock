@@ -62,7 +62,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "apropos-cli"
+name = "appropos"
 version = "0.2.3"
 dependencies = [
  "clap",

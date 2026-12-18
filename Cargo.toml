@@ -1,5 +1,5 @@
 [package]
-name = "apropos-cli"
+name = "appropos"
 version = "0.2.3"
 edition = "2024"
 
