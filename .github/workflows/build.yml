@@ -186,6 +186,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      # Updating the Homebrew formula is skipped until the token is added.
+      CAN_UPDATE_TAP: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
 
     steps:
       - name: Download artifacts
@@ -200,3 +203,38 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" dist/* --verify-tag --title "$TAG" --generate-notes
+
+      # Runs only once the HOMEBREW_TAP_TOKEN secret exists.
+      - name: Update Homebrew formula
+        if: env.CAN_UPDATE_TAP == 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export ARM_SHA=$(sha256sum dist/appropos-macos-aarch64 | cut -d' ' -f1)
+          export INTEL_SHA=$(sha256sum dist/appropos-macos-x86_64 | cut -d' ' -f1)
+
+          git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/jozefdransfield/homebrew-tap.git" tap
+          cd tap
+          perl -0pi -e '
+            s{/download/v[^/]+/}{/download/$ENV{TAG}/}g;
+            s{(appropos-macos-aarch64"\s*sha256 ")[0-9a-f]+}{$1$ENV{ARM_SHA}};
+            s{(appropos-macos-x86_64"\s*sha256 ")[0-9a-f]+}{$1$ENV{INTEL_SHA}};
+          ' Formula/appropos.rb
+          for expected in "/download/$TAG/" "$ARM_SHA" "$INTEL_SHA"; do
+            if ! grep -q "$expected" Formula/appropos.rb; then
+              echo "::error::Formula/appropos.rb no longer has the layout this step expects"
+              exit 1
+            fi
+          done
+          git diff
+
+          if git diff --quiet; then
+            echo "The formula already points at $TAG"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "appropos ${TAG#v}"
+          git push
