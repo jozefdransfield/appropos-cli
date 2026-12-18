@@ -1,5 +1,5 @@
 mod api;
-mod bundles;
+mod artifacts;
 
 use api::{CheckRequest, Recommendation, RecommendationType};
 use clap::Parser;
@@ -11,7 +11,8 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(version, about = "Appropos: Software Version Checker")]
 struct Args {
-    /// Show everything found on this computer, and why any apps couldn't be read
+    /// Also show apps that are up to date or untracked, everything found on this computer,
+    /// and why any apps couldn't be read
     #[arg(long)]
     verbose: bool,
 
@@ -48,7 +49,7 @@ fn describe(error: &dyn Error) -> String {
 fn run() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
 
-    let results = bundles::list();
+    let results = artifacts::list();
 
     if results.is_empty() {
         eprintln!("apropos: nothing appropriate.");
@@ -58,32 +59,27 @@ fn run() -> Result<(), Box<dyn Error>> {
     if args.verbose {
         for result in &results {
             match result {
-                Ok(bundle) => {
-                    let meta = bundle
+                Ok(artifact) => {
+                    let meta = artifact
                         .meta
                         .iter()
                         .map(|(k, v)| format!("{k}={v}"))
                         .join(", ");
                     println!(
                         "{} - {} - {} - {} - {}",
-                        bundle.name, bundle.id, bundle.source, bundle.version, meta
+                        artifact.name, artifact.id, artifact.source, artifact.version, meta
                     );
                 }
                 Err(e) => println!("apropos: failed to parse plist: {}", e),
             }
         }
         println!("\n\n");
-    }
 
-    let unreadable = results.iter().filter(|result| result.is_err()).count();
-    if unreadable > 0 {
-        let apps = if unreadable == 1 { "app" } else { "apps" };
-        let hint = if args.verbose {
-            ""
-        } else {
-            " (use --verbose to see why)"
-        };
-        eprintln!("apropos: {unreadable} {apps} couldn't be read{hint}\n");
+        let unreadable = results.iter().filter(|result| result.is_err()).count();
+        if unreadable > 0 {
+            let apps = if unreadable == 1 { "app" } else { "apps" };
+            eprintln!("apropos: {unreadable} {apps} couldn't be read\n");
+        }
     }
 
     let info = os_info::get();
@@ -109,20 +105,36 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
 
     let colorizer = Colorizer::new();
-    print_section(
-        colorizer.underline(colorizer.green("Up to Date:")),
-        of_type(None),
-    );
-    print_section(
-        colorizer.underline(colorizer.green("Untracked by Appropos:")),
-        of_type(Some(RecommendationType::Untracked)),
-    );
+    if args.verbose {
+        print_section(
+            colorizer.underline(colorizer.green("Up to Date:")),
+            of_type(None),
+        );
+        print_section(
+            colorizer.underline(colorizer.green("Untracked by Appropos:")),
+            of_type(Some(RecommendationType::Untracked)),
+        );
+    }
+    if !args.verbose {
+        println!(
+            "{}\n",
+            summary(
+                of_type(None).len(),
+                of_type(Some(RecommendationType::Untracked)).len()
+            )
+        );
+    }
+    // Updates come last, so they are what people see when the output ends.
     print_section(
         colorizer.underline(colorizer.red("Recommended Updates:")),
         of_type(Some(RecommendationType::Update)),
     );
-
     Ok(())
+}
+
+/// What isn't listed without --verbose, on one line.
+fn summary(up_to_date: usize, untracked: usize) -> String {
+    format!("{up_to_date} up to date · {untracked} untracked (use --verbose to list them)")
 }
 
 fn print_section(title: String, recommendations: Vec<&Recommendation>) {
@@ -142,4 +154,17 @@ fn print_recommendation(app: &Recommendation) {
         _ => app.version.clone(),
     };
     println!("{} - {} - {version} - {}", app.name, app.id, app.source);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summary;
+
+    #[test]
+    fn summary_counts_the_apps_not_listed() {
+        assert_eq!(
+            summary(3, 72),
+            "3 up to date · 72 untracked (use --verbose to list them)"
+        );
+    }
 }

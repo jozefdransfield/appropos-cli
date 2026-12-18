@@ -1,4 +1,4 @@
-use crate::bundles::{Bundle, Source};
+use crate::artifacts::{Artifact, Source};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::time::Duration;
@@ -8,7 +8,7 @@ use std::time::Duration;
 pub struct CheckRequest {
     pub os: &'static str,
     pub os_version: String,
-    pub artifacts: Vec<Bundle>,
+    pub artifacts: Vec<Artifact>,
 }
 
 #[derive(Deserialize)]

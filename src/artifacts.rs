@@ -4,23 +4,23 @@ use std::error::Error;
 use std::fmt;
 
 #[cfg(target_os = "macos")]
-#[path = "bundles/macos.rs"]
+#[path = "artifacts/macos.rs"]
 mod platform;
 
 #[cfg(target_os = "windows")]
-#[path = "bundles/windows.rs"]
+#[path = "artifacts/windows.rs"]
 mod platform;
 
 /// An installed app, or why it couldn't be read.
-pub type BundleResult = Result<Bundle, Box<dyn Error>>;
+pub type ArtifactResult = Result<Artifact, Box<dyn Error>>;
 
 /// Every app installed on this computer.
-pub fn list() -> Vec<BundleResult> {
+pub fn list() -> Vec<ArtifactResult> {
     platform::list()
 }
 
 #[derive(Serialize)]
-pub struct Bundle {
+pub struct Artifact {
     pub name: String,
     pub id: String,
     pub version: String,

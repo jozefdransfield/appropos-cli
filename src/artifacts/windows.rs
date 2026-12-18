@@ -1,11 +1,11 @@
-use crate::bundles::{Bundle, BundleResult, Source, windows_id};
+use crate::artifacts::{Artifact, ArtifactResult, Source, windows_id};
 use std::collections::{HashMap, HashSet};
 use winreg::RegKey;
 use winreg::enums::*;
 
 const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
-pub fn list() -> Vec<BundleResult> {
+pub fn list() -> Vec<ArtifactResult> {
     let locations = [
         (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_64KEY), // 64-bit apps, all users
         (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_32KEY), // 32-bit apps, all users
@@ -32,7 +32,7 @@ pub fn list() -> Vec<BundleResult> {
                 .collect::<Vec<_>>()
         })
         .filter(|result| match result {
-            Ok(bundle) => seen.insert((bundle.id.clone(), bundle.version.clone())),
+            Ok(artifact) => seen.insert((artifact.id.clone(), artifact.version.clone())),
             Err(_) => true,
         })
         .collect()
@@ -47,7 +47,7 @@ fn is_hidden(uninstall: &RegKey, key_name: &str) -> bool {
         .is_ok_and(|value| value == 1)
 }
 
-fn parse(uninstall: &RegKey, key_name: &str) -> BundleResult {
+fn parse(uninstall: &RegKey, key_name: &str) -> ArtifactResult {
     let subkey = uninstall.open_subkey(key_name)?;
 
     let name: String = subkey.get_value("DisplayName")?;
@@ -60,7 +60,7 @@ fn parse(uninstall: &RegKey, key_name: &str) -> BundleResult {
         meta.insert("publisher".to_string(), publisher);
     }
 
-    Ok(Bundle {
+    Ok(Artifact {
         name,
         id,
         version,

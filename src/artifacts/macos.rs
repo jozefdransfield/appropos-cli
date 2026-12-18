@@ -1,4 +1,4 @@
-use crate::bundles::{Bundle, BundleResult, Source};
+use crate::artifacts::{Artifact, ArtifactResult, Source};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -23,10 +23,20 @@ struct InfoPlist {
     sparkle_url: Option<String>,
 }
 
-pub fn list() -> Vec<BundleResult> {
+/// Where apps are installed, for everyone and for just this user.
+/// Those in /System/Applications are left out, as they're part of macOS and only change when it's updated.
+fn app_folders() -> Vec<PathBuf> {
+    let mut folders = vec![PathBuf::from("/Applications")];
+    folders.extend(std::env::home_dir().map(|home| home.join("Applications")));
+    folders
+}
+
+pub fn list() -> Vec<ArtifactResult> {
     let mut paths = Vec::new();
 
-    scan_dir(Path::new("/Applications"), &mut paths, true);
+    for folder in app_folders() {
+        scan_dir(&folder, &mut paths);
+    }
 
     paths.sort();
 
@@ -39,11 +49,11 @@ pub fn list() -> Vec<BundleResult> {
 
     for path in &paths {
         let mut result = parse(path);
-        if let (Ok(bundle), Some(cask)) = (&mut result, casks.get(path)) {
+        if let (Ok(artifact), Some(cask)) = (&mut result, casks.get(path)) {
             // Homebrew never installs App Store copies, so its link must be left over from an earlier install.
-            if bundle.source != Source::AppStore {
-                bundle.source = Source::Homebrew;
-                bundle
+            if artifact.source != Source::AppStore {
+                artifact.source = Source::Homebrew;
+                artifact
                     .meta
                     .insert("homebrew_cask".to_string(), cask.clone());
             }
@@ -82,17 +92,19 @@ fn read_dir(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn scan_dir(dir: &Path, apps: &mut Vec<PathBuf>, read_nested: bool) {
+/// Finds the apps in a folder and the folders below it, but not those inside other apps.
+/// Links to folders aren't followed, as they could lead anywhere, even back here.
+fn scan_dir(dir: &Path, apps: &mut Vec<PathBuf>) {
     for path in read_dir(dir) {
         if path.extension().is_some_and(|extension| extension == "app") {
             apps.push(path);
-        } else if read_nested && path.is_dir() && !path.is_symlink() {
-            scan_dir(&path, apps, false);
+        } else if path.is_dir() && !path.is_symlink() {
+            scan_dir(&path, apps);
         }
     }
 }
 
-fn parse(app: &Path) -> BundleResult {
+fn parse(app: &Path) -> ArtifactResult {
     let info: InfoPlist = plist::from_file(app.join("Contents/Info.plist"))
         .map_err(|e| format!("Failed to parse plist: {} due to [{e}]", app.display()))?;
 
@@ -117,7 +129,7 @@ fn parse(app: &Path) -> BundleResult {
         meta.insert("sparkle_url".to_string(), sparkle_url);
     }
 
-    Ok(Bundle {
+    Ok(Artifact {
         name,
         id,
         version,
@@ -157,8 +169,26 @@ mod tests {
         assert!(missing.is_empty());
     }
 
+    #[test]
+    fn apps_are_found_at_any_depth_but_not_inside_other_apps() {
+        let folder = std::env::temp_dir().join(format!("apropos-scan-{}", std::process::id()));
+        let top = folder.join("Top.app");
+        let deep = folder.join("Utilities/Vendor/Tools/Deep.app");
+        fs::create_dir_all(top.join("Contents/Helpers/Helper.app")).unwrap();
+        fs::create_dir_all(&deep).unwrap();
+        symlink(&folder, folder.join("Utilities/loop")).unwrap();
+
+        let mut apps = Vec::new();
+        scan_dir(&folder, &mut apps);
+        scan_dir(&folder.join("missing"), &mut apps);
+        fs::remove_dir_all(&folder).unwrap();
+
+        apps.sort();
+        assert_eq!(apps, [top, deep]);
+    }
+
     /// Creates an app in a temporary folder, returning what `parse` makes of it.
-    fn parse_app(name: &str, plist_keys: &str, app_store: bool) -> Result<Bundle, String> {
+    fn parse_app(name: &str, plist_keys: &str, app_store: bool) -> Result<Artifact, String> {
         let app = std::env::temp_dir().join(format!("apropos-{}-{name}.app", std::process::id()));
         fs::create_dir_all(app.join("Contents/_MASReceipt")).unwrap();
         fs::write(
